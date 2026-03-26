@@ -1,0 +1,198 @@
+-- ============================================================
+-- MAMMOTH HUB - V26 (DYNAMIC SPEED & CONFIG SAVER)
+-- Universal Speed | 1-150 Range | Auto-Sync positions
+-- ============================================================
+
+repeat task.wait() until game:IsLoaded()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local Player = Players.LocalPlayer
+
+-- Cleanup existing UI to prevent execution lag
+if CoreGui:FindFirstChild("MammothHubUI") then CoreGui.MammothHubUI:Destroy() end
+
+local ConfigName = "Mammoth_V26_Config.json"
+local Settings = {
+    NormalSpeed = 16,
+    StealSpeed = 16,
+    InfJump = false,
+    AutoSteal = false,
+    Lock = false,
+    PatrolMode = "none",
+    UILocked = false,
+    Positions = {}
+}
+
+-- [[ WAYPOINTS RESTORED FROM SOURCE ]] --
+local rightWaypoints = {Vector3.new(-473.04, -6.99, 29.71), Vector3.new(-483.57, -5.10, 18.74), Vector3.new(-475.00, -6.99, 26.43), Vector3.new(-474.67, -6.94, 105.48)}
+local leftWaypoints = {Vector3.new(-472.49, -7.00, 90.62), Vector3.new(-484.62, -5.10, 100.37), Vector3.new(-475.08, -7.00, 93.29), Vector3.new(-474.22, -6.96, 16.18)}
+local currentWaypoint = 1
+
+-- [[ CONFIGURATION SYSTEM ]] --
+local function SaveConfig()
+    Settings.Positions = {}
+    for _, obj in pairs(CoreGui.MammothHubUI:GetChildren()) do
+        if obj:IsA("TextButton") or obj:IsA("Frame") then
+            Settings.Positions[obj.Name] = {
+                XS = obj.Position.X.Scale, XO = obj.Position.X.Offset,
+                YS = obj.Position.Y.Scale, YO = obj.Position.Y.Offset
+            }
+        end
+    end
+    pcall(function() writefile(ConfigName, HttpService:JSONEncode(Settings)) end)
+end
+
+local function LoadConfig()
+    if isfile(ConfigName) then
+        pcall(function()
+            local data = HttpService:JSONDecode(readfile(ConfigName))
+            for i, v in pairs(data) do Settings[i] = v end
+        end)
+    end
+end
+LoadConfig()
+
+-- [[ UI SYSTEM ]] --
+local ScreenGui = Instance.new("ScreenGui", CoreGui); ScreenGui.Name = "MammothHubUI"
+
+local function makeDraggable(obj)
+    local dragging, dragStart, startPos
+    obj.InputBegan:Connect(function(input)
+        if not Settings.UILocked and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+            dragging = true; dragStart = input.Position; startPos = obj.Position
+        end
+    end)
+    obj.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+            local delta = input.Position - dragStart
+            obj.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
+end
+
+local function applyPos(obj)
+    if Settings.Positions[obj.Name] then
+        local p = Settings.Positions[obj.Name]
+        obj.Position = UDim2.new(p.XS, p.XO, p.YS, p.YO)
+    end
+end
+
+local function createQuickBtn(text, pos, name, color)
+    local b = Instance.new("TextButton", ScreenGui); b.Name = name; b.Size = UDim2.new(0, 95, 0, 35); b.Position = pos
+    b.BackgroundColor3 = color or Color3.new(0, 0, 0); b.BorderColor3 = Color3.new(1, 1, 1); b.BorderSizePixel = 2
+    b.Text = text; b.TextColor3 = Color3.new(1, 1, 1); b.Font = "Code"; b.TextSize = 10; Instance.new("UICorner", b)
+    applyPos(b); makeDraggable(b); return b
+end
+
+-- Screen Buttons
+local MainM = createQuickBtn("MENU", UDim2.new(0.02, 0, 0.15, 0), "MenuBtn", Color3.new(0.1, 0.1, 0.1))
+local DuelLB = createQuickBtn("DUEL LEFT", UDim2.new(0.02, 0, 0.22, 0), "LeftBtn", Color3.fromRGB(30, 0, 80))
+local DuelRB = createQuickBtn("DUEL RIGHT", UDim2.new(0.02, 0, 0.29, 0), "RightBtn", Color3.fromRGB(80, 0, 30))
+local LockB = createQuickBtn("LOCK", UDim2.new(0.02, 0, 0.36, 0), "LockBtn")
+local DropB = createQuickBtn("DROP", UDim2.new(0.02, 0, 0.43, 0), "DropBtn", Color3.fromRGB(0, 100, 255))
+
+-- Menu Setup
+local Main = Instance.new("Frame", ScreenGui); Main.Name = "MainWindow"; Main.Size = UDim2.new(0, 220, 0, 340); Main.Position = UDim2.new(0.2, 0, 0.2, 0)
+Main.BackgroundColor3 = Color3.fromRGB(15, 15, 15); Main.Visible = false; applyPos(Main); makeDraggable(Main)
+local Scroll = Instance.new("ScrollingFrame", Main); Scroll.Size = UDim2.new(1, -10, 1, -10); Scroll.Position = UDim2.new(0, 5, 0, 5); Scroll.BackgroundTransparency = 1; Scroll.CanvasSize = UDim2.new(0,0,0,450)
+local List = Instance.new("UIListLayout", Scroll); List.Padding = UDim.new(0, 5); List.HorizontalAlignment = "Center"
+
+-- [[ MOVEMENT ENGINE ]] --
+
+RunService.Heartbeat:Connect(function()
+    local char = Player.Character; local hum = char and char:FindFirstChildOfClass("Humanoid"); local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if hum and hrp then
+        hum:SetStateEnabled(Enum.HumanoidStateType.Ragdoll, false)
+        hum:SetStateEnabled(Enum.HumanoidStateType.FallingDown, false)
+
+        -- DYNAMIC SPEED DETECTION
+        local isHolding = (char:FindFirstChildOfClass("Tool") ~= nil)
+        local activeSpeed = isHolding and Settings.StealSpeed or Settings.NormalSpeed
+        
+        if Settings.Lock then
+            local targetP, dMin = nil, math.huge
+            for _, p in pairs(Players:GetPlayers()) do
+                if p ~= Player and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                    local dist = (p.Character.HumanoidRootPart.Position - hrp.Position).Magnitude
+                    if dist < dMin then dMin = dist; targetP = p end
+                end
+            end
+            if targetP then
+                local tHRP = targetP.Character.HumanoidRootPart
+                local dir = (tHRP.Position - hrp.Position).Unit
+                hrp.Velocity = Vector3.new(dir.X * activeSpeed, hrp.Velocity.Y, dir.Z * activeSpeed)
+                hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(tHRP.Position.X, hrp.Position.Y, tHRP.Position.Z))
+            end
+        elseif Settings.PatrolMode ~= "none" then
+            local wps = (Settings.PatrolMode == "left") and leftWaypoints or rightWaypoints
+            local target = wps[currentWaypoint]
+            local targetXZ = Vector3.new(target.X, 0, target.Z)
+            local currentXZ = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
+            
+            if (targetXZ - currentXZ).Magnitude > 2 then
+                local dir = (targetXZ - currentXZ).Unit
+                hrp.Velocity = Vector3.new(dir.X * activeSpeed, hrp.Velocity.Y, dir.Z * activeSpeed)
+            else
+                if currentWaypoint < #wps then currentWaypoint = currentWaypoint + 1 else Settings.PatrolMode = "none" end
+            end
+        else
+            -- Universal Walking Speed Sync
+            hum.WalkSpeed = activeSpeed
+        end
+    end
+end)
+
+-- [[ UI COMPONENTS ]] --
+
+local function createSpeedInput(label, key)
+    local f = Instance.new("Frame", Scroll); f.Size = UDim2.new(0.9, 0, 0, 40); f.BackgroundTransparency = 1
+    local l = Instance.new("TextLabel", f); l.Size = UDim2.new(0.6, 0, 1, 0); l.Text = label; l.TextColor3 = Color3.new(1,1,1); l.BackgroundTransparency = 1; l.Font = "Code"
+    local b = Instance.new("TextBox", f); b.Size = UDim2.new(0.3, 0, 0.8, 0); b.Position = UDim2.new(0.65, 0, 0.1, 0); b.Text = tostring(Settings[key]); b.BackgroundColor3 = Color3.new(1,1,1); b.TextColor3 = Color3.new(0,0,0); b.Font = "Code"; Instance.new("UICorner", b)
+    b.FocusLost:Connect(function() local v = tonumber(b.Text); if v then Settings[key] = math.clamp(v, 1, 150) b.Text = tostring(Settings[key]) end end)
+end
+
+local function createToggle(txt, key)
+    local b = Instance.new("TextButton", Scroll); b.Size = UDim2.new(0.9, 0, 0, 35); b.Text = txt..": "..(Settings[key] and "ON" or "OFF"); b.BackgroundColor3 = Color3.new(0,0,0); b.TextColor3 = Color3.new(1,1,1); b.Font = "Code"; Instance.new("UICorner", b)
+    b.MouseButton1Click:Connect(function() Settings[key] = not Settings[key]; b.Text = txt..": "..(Settings[key] and "ON" or "OFF") end)
+end
+
+createSpeedInput("NORMAL SPEED:", "NormalSpeed")
+createSpeedInput("STEAL SPEED:", "StealSpeed")
+createToggle("Infinite Jump", "InfJump")
+createToggle("Auto Steal", "AutoSteal")
+
+local SaveBtn = Instance.new("TextButton", Scroll); SaveBtn.Size = UDim2.new(0.9, 0, 0, 40); SaveBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 0); SaveBtn.Text = "SAVE HUB CONFIG"; SaveBtn.TextColor3 = Color3.new(1,1,1); SaveBtn.Font = "Code"; Instance.new("UICorner", SaveBtn)
+SaveBtn.MouseButton1Click:Connect(function() SaveConfig(); SaveBtn.Text = "SAVED!"; task.wait(1); SaveBtn.Text = "SAVE HUB CONFIG" end)
+
+-- Sidebar Interaction Logic
+MainM.MouseButton1Click:Connect(function() Main.Visible = not Main.Visible end)
+
+DuelLB.MouseButton1Click:Connect(function() 
+    if Settings.PatrolMode == "left" then Settings.PatrolMode = "none"; DuelLB.BackgroundColor3 = Color3.fromRGB(30, 0, 80)
+    else currentWaypoint = 1; Settings.PatrolMode = "left"; DuelLB.BackgroundColor3 = Color3.new(1,1,1); DuelRB.BackgroundColor3 = Color3.fromRGB(80, 0, 30) end 
+end)
+
+DuelRB.MouseButton1Click:Connect(function() 
+    if Settings.PatrolMode == "right" then Settings.PatrolMode = "none"; DuelRB.BackgroundColor3 = Color3.fromRGB(80, 0, 30)
+    else currentWaypoint = 1; Settings.PatrolMode = "right"; DuelRB.BackgroundColor3 = Color3.new(1,1,1); DuelLB.BackgroundColor3 = Color3.fromRGB(30, 0, 80) end 
+end)
+
+LockB.MouseButton1Click:Connect(function() Settings.Lock = not Settings.Lock; LockB.BackgroundColor3 = Settings.Lock and Color3.new(1,1,1) or Color3.new(0,0,0) end)
+
+DropB.MouseButton1Click:Connect(function()
+    local hrp = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
+    if hrp then
+        local ray = workspace:Raycast(hrp.Position, Vector3.new(0, -2000, 0))
+        if ray then
+            hrp.CFrame = CFrame.new(ray.Position + Vector3.new(0, 3.2, 0))
+            hrp.Velocity = Vector3.new(0, -250, 0) -- Instant Snap
+        end
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function() if Settings.InfJump then local hrp = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart") if hrp then hrp.Velocity = Vector3.new(hrp.Velocity.X, 50, hrp.Velocity.Z) end end end)
